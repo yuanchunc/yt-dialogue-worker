@@ -5,6 +5,7 @@
 ## 在线演示与快速启动
 
 - **公网演示**：<https://yt-dialogue-worker.qxchen0601.workers.dev>
+- **源码仓库**：<https://github.com/yuanchunc/yt-dialogue-worker>
 - **本地启动**：
   ```bash
   npm install
