@@ -11,6 +11,7 @@ const SOURCE_LABEL = {
   proxy: "代理隧道字幕",
   fallback: "内置真实字幕（防风控兜底）",
   pasted: "粘贴文稿",
+  gemini_video: "Gemini 视频直读（风控自动绕过）",
 };
 
 // ---------- DOM ----------
@@ -144,30 +145,33 @@ function createChapterSection(id, title) {
   return section;
 }
 
-function updateToc() {
-  const items = articleBody.querySelectorAll("section.chapter");
-  tocList.innerHTML = "";
-  items.forEach((sec) => {
-    const id = sec.dataset.chapterId;
-    const title = sec.querySelector("h2").textContent;
-    const li = document.createElement("li");
-    const a = document.createElement("a");
-    a.textContent = title;
-    a.addEventListener("click", () => {
-      sec.scrollIntoView({ behavior: "smooth", block: "start" });
-      tocList.querySelectorAll("a").forEach((x) => x.classList.remove("active"));
-      a.classList.add("active");
-    });
-    li.appendChild(a);
-    tocList.appendChild(li);
+function addTocItem(id, title) {
+  const li = document.createElement("li");
+  li.dataset.chapterId = id;
+  const a = document.createElement("a");
+  a.textContent = title;
+  a.addEventListener("click", () => {
+    const sec = articleBody.querySelector(`section[data-chapter-id="${id}"]`);
+    if (!sec) return;
+    sec.scrollIntoView({ behavior: "smooth", block: "start" });
+    tocList.querySelectorAll("a").forEach((x) => x.classList.remove("active"));
+    a.classList.add("active");
   });
+  li.appendChild(a);
+  tocList.appendChild(li);
+}
+
+function setTocItemText(id, title) {
+  const li = tocList.querySelector(`li[data-chapter-id="${id}"]`);
+  if (li) {
+    const a = li.querySelector("a");
+    if (a) a.textContent = title;
+  }
 }
 
 function markTocSummarized(chapterId) {
-  const sections = [...articleBody.querySelectorAll("section.chapter")];
-  const idx = sections.findIndex((s) => s.dataset.chapterId === chapterId);
-  const items = tocList.querySelectorAll("li");
-  if (idx >= 0 && items[idx]) items[idx].classList.add("has-summary");
+  const li = tocList.querySelector(`li[data-chapter-id="${chapterId}"]`);
+  if (li) li.classList.add("has-summary");
 }
 
 function set5w1hState(section, state) {
@@ -176,7 +180,8 @@ function set5w1hState(section, state) {
   else { btn.disabled = true; btn.textContent = "…"; }
 }
 
-// 增量渲染：只更新「正在生长的最后一个章节」，已完成的章节纹丝不动
+// 增量渲染：只更新「正在生长的最后一个章节」，已完成的章节纹丝不动。
+// 生长中的章节：每次 delta 都同步更新 <h2> 标题、正文与 TOC 项，禁止在标题闭合前冻结。
 function renderArticle(streamEnded) {
   const { header, chapters } = splitChapters(fullMarkdown);
   articleHeader.innerHTML = renderMarkdown(header);
@@ -188,15 +193,19 @@ function renderArticle(streamEnded) {
     if (!section) {
       section = createChapterSection(id, ch.title);
       articleBody.appendChild(section);
-      updateToc();
+      addTocItem(id, ch.title);
     }
 
     const isLast = i === chapters.length - 1;
     if (isLast && !streamEnded) {
+      section.querySelector("h2").innerHTML = renderInline(ch.title);
       section.querySelector(".chapter-body").innerHTML = renderMarkdown(ch.content);
+      setTocItemText(id, ch.title);
       set5w1hState(section, "waiting");
     } else if (!completedChapters.has(id)) {
+      section.querySelector("h2").innerHTML = renderInline(ch.title);
       section.querySelector(".chapter-body").innerHTML = renderMarkdown(ch.content);
+      setTocItemText(id, ch.title);
       completedChapters.add(id);
       set5w1hState(section, "ready");
     }
@@ -284,7 +293,7 @@ function showFallback(code, message) {
   emptyState.hidden = true;
   fallbackEl.hidden = false;
   fallbackMsg.textContent = message || "未知错误";
-  if (code === "no_captions") fallbackTitle.textContent = "该视频没有可用的字幕";
+  if (code === "video_unavailable") fallbackTitle.textContent = "无法访问该视频";
   else if (code === "edge_blocked" || code === "blocked") fallbackTitle.textContent = "YouTube 风控 + 代理受限，无法自动提取字幕";
   else fallbackTitle.textContent = "生成失败";
 }
@@ -329,10 +338,17 @@ async function runGenerate(endpoint, body) {
       signal: abortController.signal,
     });
     if (!res.ok || !res.body) {
+      const contentType = res.headers.get("content-type") || "";
       const t = await res.text().catch(() => "");
       let code = "GENERATE_FAILED";
       let message = t || "请求失败";
-      try { const j = JSON.parse(t); code = j.code || code; message = j.message || j.error || message; } catch {}
+      if (contentType.includes("text/html") || /^\s*(<!DOCTYPE|<html)/i.test(t)) {
+        // Cloudflare 平台级 HTML 错误页（如 1102 资源超限），严禁把源码吐到界面
+        code = "edge_blocked";
+        message = "服务暂时超载（Worker 资源限制），请稍后重试，或直接粘贴字幕/文稿生成";
+      } else {
+        try { const j = JSON.parse(t); code = j.code || code; message = j.message || j.error || message; } catch {}
+      }
       handleError({ code, message });
       setButtonIdle();
       return;

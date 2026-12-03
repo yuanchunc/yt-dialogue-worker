@@ -36,7 +36,7 @@ export const Summary5W1HSchema = z.object({
 });
 export type Summary5W1H = z.infer<typeof Summary5W1HSchema>;
 
-export type TranscriptSource = "direct" | "proxy" | "fallback" | "pasted";
+export type TranscriptSource = "direct" | "proxy" | "fallback" | "pasted" | "gemini_video";
 
 export interface ChapterRecord {
   id: string; // 确定性 ID: "ch-1", "ch-2", ...

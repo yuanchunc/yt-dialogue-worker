@@ -214,8 +214,6 @@ type Fetcher = (url: string, init: FetchInit) => Promise<FetchLikeResponse>;
 const INNERTUBE_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
 const INNERTUBE_URL = `https://www.youtube.com/youtubei/v1/player?key=${INNERTUBE_KEY}&prettyPrint=false`;
 const WEB_CLIENT_VERSION = "2.20241219.01.00";
-const ANDROID_CLIENT_VERSION = "19.09.37";
-const ANDROID_UA = "com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip";
 const WATCH_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 const FALLBACK_VIDEO_ID = "xRh2sVcNXQ8";
@@ -273,48 +271,7 @@ async function fetchInnerTube(videoId: string, fetcher: Fetcher): Promise<Player
   return (await res.json()) as PlayerData;
 }
 
-/** ANDROID 客户端上下文（配合 userAgent），经 forward 代理模式绕过 #6903。 */
-async function fetchInnerTubeAndroid(videoId: string, fetcher: Fetcher): Promise<PlayerData> {
-  const res = await fetcher(INNERTUBE_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      context: {
-        client: {
-          clientName: "ANDROID",
-          clientVersion: ANDROID_CLIENT_VERSION,
-          androidSdkVersion: 30,
-          userAgent: ANDROID_UA,
-          hl: "en",
-        },
-      },
-      videoId,
-    }),
-  });
-  if (!res.ok) throw new TranscriptError(`InnerTube ANDROID HTTP ${res.status}`, "blocked");
-  return (await res.json()) as PlayerData;
-}
-
-function parseYtInitialPlayerResponse(html: string): PlayerData | null {
-  const m = /ytInitialPlayerResponse\s*=\s*(\{[\s\S]*?\});/.exec(html);
-  if (!m) return null;
-  try {
-    return JSON.parse(m[1]) as PlayerData;
-  } catch {
-    return null;
-  }
-}
-
-async function fetchWatchPagePlayer(videoId: string, fetcher: Fetcher): Promise<PlayerData | null> {
-  const res = await fetcher(`https://www.youtube.com/watch?v=${videoId}&hl=en`, {
-    method: "GET",
-    headers: { "User-Agent": WATCH_UA, "Accept-Language": "en-US,en;q=0.9" },
-  });
-  if (!res.ok) return null;
-  return parseYtInitialPlayerResponse(await res.text());
-}
-
-export type TranscriptErrorCode = "no_captions" | "edge_blocked" | "blocked";
+export type TranscriptErrorCode = "edge_blocked" | "blocked";
 
 export class TranscriptError extends Error {
   code: TranscriptErrorCode;
@@ -366,7 +323,7 @@ async function fetchEmbedPlayer(videoId: string, fetcher: Fetcher): Promise<Play
   }
 }
 
-/** 元信息 + 字幕轨道：多策略依次尝试（InnerTube WEB → watch 页 → embed 页）。 */
+/** 元信息 + 字幕轨道：轻量策略（InnerTube WEB JSON → 极小 embed 页），不解析近 1MB 的 watch 大网页。 */
 async function fetchPlayerData(videoId: string, fetcher: Fetcher): Promise<PlayerData> {
   let web: PlayerData | null = null;
   try {
@@ -376,23 +333,10 @@ async function fetchPlayerData(videoId: string, fetcher: Fetcher): Promise<Playe
     web = null;
   }
 
-  let android: PlayerData | null = null;
-  try {
-    android = await fetchInnerTubeAndroid(videoId, fetcher);
-    if (hasCaptions(android)) return android;
-  } catch {
-    android = null;
-  }
-
-  const watch = await fetchWatchPagePlayer(videoId, fetcher);
-  if (watch && hasCaptions(watch)) return watch;
-
   const embed = await fetchEmbedPlayer(videoId, fetcher);
   if (embed && hasCaptions(embed)) return embed;
 
   if (embed) return embed;
-  if (watch) return watch;
-  if (android) return android;
   if (web) return web;
   throw new TranscriptError(`无法获取视频 ${videoId} 的播放器数据（可能被风控拦截）`, "blocked");
 }
@@ -426,12 +370,12 @@ async function fetchViaFetcher(
   const track = pickCaptionTrack(tracks);
   if (!track?.baseUrl) {
     throw new TranscriptError(
-      title ? "该视频没有可用的字幕轨道" : "未获取到有效视频信息（可能被风控拦截）",
-      title ? "no_captions" : "blocked",
+      "已获取视频信息，但无可用字幕轨道（视频可能无字幕，或被 YouTube 机房 IP 风控抹除）",
+      "edge_blocked",
     );
   }
   const cues = await fetchCaptionCues(track.baseUrl, fetcher);
-  if (cues.length === 0) throw new TranscriptError("字幕内容为空", "no_captions");
+  if (cues.length === 0) throw new TranscriptError("字幕内容为空", "edge_blocked");
   return {
     metadata: { videoId, videoTitle: title, channelName: channel },
     transcript: cleanAndMergeTranscript(cues),
@@ -489,14 +433,8 @@ export async function fetchTranscript(
     };
   }
 
-  if (directErr instanceof TranscriptError && directErr.code === "no_captions") {
-    throw new TranscriptError(
-      "该视频没有可用的字幕轨道，请换一个有字幕的视频或粘贴字幕文本",
-      "no_captions",
-    );
-  }
   throw new TranscriptError(
-    "YouTube 边缘风控拦截 + workerd #6903 代理隧道受限，无法自动提取字幕",
+    "无法自动提取字幕：视频可能无字幕，或 YouTube 对机房 IP 风控抹除了字幕轨道，请粘贴字幕文本直接生成",
     "edge_blocked",
   );
 }

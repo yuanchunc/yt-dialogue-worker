@@ -86,25 +86,8 @@ export async function generateJSON<T>(
   return result.data;
 }
 
-/** 流式 Markdown 生成：:streamGenerateContent?alt=sse，逐块产出 text。 */
-export async function* streamMarkdown(
-  opts: GeminiClientOptions,
-  systemInstruction: string,
-  userPrompt: string,
-): AsyncGenerator<string> {
-  const url = `${BASE}/${modelName(opts)}:streamGenerateContent?alt=sse`;
-  const body = JSON.stringify({
-    systemInstruction: { parts: [{ text: systemInstruction }] },
-    contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-    generationConfig: { maxOutputTokens: 32768 },
-  });
-  const res = await fetchWithBackoff(url, body, opts.apiKey);
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new GeminiError(`Gemini HTTP ${res.status}: ${text.slice(0, 300)}`, res.status);
-  }
+async function* parseSSE(res: Response): AsyncGenerator<string> {
   if (!res.body) throw new GeminiError("no response body");
-
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -127,4 +110,45 @@ export async function* streamMarkdown(
       }
     }
   }
+}
+
+async function streamGenerate(opts: GeminiClientOptions, body: unknown): Promise<Response> {
+  const url = `${BASE}/${modelName(opts)}:streamGenerateContent?alt=sse`;
+  const res = await fetchWithBackoff(url, JSON.stringify(body), opts.apiKey);
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new GeminiError(`Gemini HTTP ${res.status}: ${text.slice(0, 300)}`, res.status);
+  }
+  return res;
+}
+
+/** 流式 Markdown 生成：文本输入，:streamGenerateContent?alt=sse，逐块产出 text。 */
+export async function* streamMarkdown(
+  opts: GeminiClientOptions,
+  systemInstruction: string,
+  userPrompt: string,
+): AsyncGenerator<string> {
+  const res = await streamGenerate(opts, {
+    systemInstruction: { parts: [{ text: systemInstruction }] },
+    contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+    generationConfig: { maxOutputTokens: 32768 },
+  });
+  yield* parseSSE(res);
+}
+
+/** 流式 Markdown 生成：Gemini 原生视频直读（fileData.fileUri + mediaResolution 控制 token）。 */
+export async function* streamMarkdownFromVideo(
+  opts: GeminiClientOptions,
+  systemInstruction: string,
+  videoUrl: string,
+  userPrompt: string,
+): AsyncGenerator<string> {
+  const res = await streamGenerate(opts, {
+    systemInstruction: { parts: [{ text: systemInstruction }] },
+    contents: [
+      { role: "user", parts: [{ fileData: { fileUri: videoUrl } }, { text: userPrompt }] },
+    ],
+    generationConfig: { maxOutputTokens: 32768, mediaResolution: "MEDIA_RESOLUTION_LOW" },
+  });
+  yield* parseSSE(res);
 }

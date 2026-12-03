@@ -32,30 +32,10 @@ export async function fetchWithProxies(
   init: ProxyFetchInit = {},
 ): Promise<ProxyResponse> {
   if (proxyUrls.length === 0) throw new Error("no proxies configured");
-  const timeoutMs = init.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  // 生产边缘：只做 1 次 forward 代理、4s 超时，失败立即降级（不做多代理轮换，跳过失效的 CONNECT+startTls）
+  const timeoutMs = init.timeoutMs ?? 4000;
   const start = Math.floor(Math.random() * proxyUrls.length);
-  const attempts = Math.min(3, proxyUrls.length);
-  let lastErr: unknown = null;
-
-  // 模式1：绝对 URI forward 代理（由代理端代为完成 HTTPS，绕过 workerd #6903 的 startTls 限制）
-  for (let i = 0; i < attempts; i++) {
-    const proxyUrl = proxyUrls[(start + i) % proxyUrls.length];
-    try {
-      return await withTimeout(proxyFetchForward(targetUrl, proxyUrl, init), timeoutMs);
-    } catch (e) {
-      lastErr = e;
-    }
-  }
-  // 模式2：CONNECT + startTls（本地 miniflare 可用）
-  for (let i = 0; i < attempts; i++) {
-    const proxyUrl = proxyUrls[(start + i) % proxyUrls.length];
-    try {
-      return await withTimeout(proxyFetch(targetUrl, proxyUrl, init), timeoutMs);
-    } catch (e) {
-      lastErr = e;
-    }
-  }
-  throw lastErr instanceof Error ? lastErr : new Error("all proxies failed");
+  return await withTimeout(proxyFetchForward(targetUrl, proxyUrls[start], init), timeoutMs);
 }
 
 export async function proxyFetch(

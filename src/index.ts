@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { parseVideoId, fetchTranscript, TranscriptError } from "./services/youtube";
-import { generateJSON, streamMarkdown } from "./services/gemini";
+import { generateJSON, streamMarkdown, streamMarkdownFromVideo, GeminiError } from "./services/gemini";
 import { SessionStore, extractChapters } from "./services/session";
 import { REQUIREMENT_SYSTEM, REQUIREMENT_SCHEMA, requirementPrompt } from "./prompts/requirement";
 import { buildArticleSystemInstruction, buildArticleUserPrompt } from "./prompts/article";
@@ -48,6 +48,7 @@ async function streamArticle(
     source: TranscriptSource;
     transcript: string;
     userRequirement: string;
+    videoUrl?: string;
   },
 ): Promise<Response> {
   const store = new SessionStore(env.SESSIONS);
@@ -80,12 +81,17 @@ async function streamArticle(
         });
 
         const system = buildArticleSystemInstruction(parsedRequirement);
-        const userPrompt = buildArticleUserPrompt(
-          { title: input.videoTitle, channel: input.channelName },
-          input.transcript,
-        );
+        const userPrompt = input.videoUrl
+          ? `请直接观看并理解该 YouTube 视频（${input.videoUrl}）的完整内容，生成一篇排版精良的中文深度文章：去口语、保密度、均匀覆盖全片、完整收尾；每个 ## 章节标题与 ### 小节标题都必须是完整、有信息量的中文短句（6–18 字），准确概括核心观点或议题，禁止碎片化短词或截断。`
+          : buildArticleUserPrompt(
+              { title: input.videoTitle, channel: input.channelName },
+              input.transcript,
+            );
+        const gen = input.videoUrl
+          ? streamMarkdownFromVideo(clientOpts(env), system, input.videoUrl, userPrompt)
+          : streamMarkdown(clientOpts(env), system, userPrompt);
         let fullMarkdown = "";
-        for await (const delta of streamMarkdown(clientOpts(env), system, userPrompt)) {
+        for await (const delta of gen) {
           fullMarkdown += delta;
           send("delta", { text: delta });
         }
@@ -110,8 +116,14 @@ async function streamArticle(
         send("done", { sessionId: input.sessionId, chapters: chapters.map((ch) => ({ id: ch.id, title: ch.title })) });
         controller.close();
       } catch (e) {
-        const code = e instanceof TranscriptError ? e.code : "GENERATE_FAILED";
-        const msg = e instanceof Error ? e.message : String(e);
+        let code = e instanceof TranscriptError ? e.code : "GENERATE_FAILED";
+        let msg = e instanceof Error ? e.message : String(e);
+        if (input.videoUrl && e instanceof GeminiError && (e.status === 400 || e.status === 403 || e.status === 404)) {
+          // 视频直读上游错误（无效/私密/不支持）：结构化日志保留原始详情，UI 转译为友好提示
+          console.warn(`[gemini-video] upstream ${e.status}`, e.message.slice(0, 500));
+          code = "video_unavailable";
+          msg = "无法访问该视频（链接可能无效、视频为私密或暂不支持直读），请检查链接或使用下方「粘贴字幕/文稿」继续生成";
+        }
         send("error", { code, message: msg });
         controller.close();
       }
@@ -147,29 +159,38 @@ app.post("/api/generate", async (c) => {
   const videoId = parseVideoId(url);
   if (!videoId) return c.json({ error: "请输入有效的 YouTube 链接" }, 400);
 
-  let transcript: string;
-  let metadata: { videoId: string; videoTitle: string; channelName: string };
-  let source: TranscriptSource;
+  const sessionId = crypto.randomUUID();
+
   try {
     const r = await fetchTranscript(videoId, { WEBSHARE_PROXY_URLS: c.env.WEBSHARE_PROXY_URLS });
-    transcript = r.transcript;
-    metadata = r.metadata;
-    source = r.source;
+    return streamArticle(c.env, c.executionCtx, {
+      sessionId,
+      videoId,
+      videoTitle: r.metadata.videoTitle,
+      channelName: r.metadata.channelName,
+      source: r.source,
+      transcript: r.transcript,
+      userRequirement,
+    });
   } catch (e) {
+    // Tier 4：Gemini 原生视频直读兜底（绕过字幕提取风控）
+    if (e instanceof TranscriptError && e.code === "edge_blocked") {
+      const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
+      return streamArticle(c.env, c.executionCtx, {
+        sessionId,
+        videoId,
+        videoTitle: `YouTube 视频 ${videoId}`,
+        channelName: "",
+        source: "gemini_video",
+        transcript: "",
+        videoUrl,
+        userRequirement,
+      });
+    }
     const code = e instanceof TranscriptError ? e.code : "GENERATE_FAILED";
     const msg = e instanceof Error ? e.message : String(e);
     return c.json({ code, message: msg }, 502);
   }
-
-  return streamArticle(c.env, c.executionCtx, {
-    sessionId: crypto.randomUUID(),
-    videoId,
-    videoTitle: metadata.videoTitle,
-    channelName: metadata.channelName,
-    source,
-    transcript,
-    userRequirement,
-  });
 });
 
 // 粘贴字幕/文稿直接生成（任意情况下兜底）
