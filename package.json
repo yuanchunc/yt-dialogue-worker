@@ -1,0 +1,26 @@
+{
+  "name": "yt-dialogue-worker",
+  "version": "1.0.0",
+  "description": "YouTube 视频深度对话生成与 5W1H 分析系统（Cloudflare Workers）",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "license": "ISC",
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260702.1",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7",
+    "wrangler": "^3.114.17"
+  },
+  "dependencies": {
+    "hono": "^4.13.23",
+    "zod": "^3.25.76"
+  }
+}

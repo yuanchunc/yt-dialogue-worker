@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "yt-dialogue-worker",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-01-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+  "vars": {
+    "GEMINI_MODEL": "gemini-2.5-flash"
+  },
+  "kv_namespaces": [
+    {
+      "binding": "SESSIONS",
+      "id": "accb1d6be1df4cc29d860db81c14f966",
+      "preview_id": "de8b1b320a8446d9b554a08fd8c5dc14"
+    }
+  ]
+}

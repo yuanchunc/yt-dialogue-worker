@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>YouTube 深度对话生成 · 5W1H 分析</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">YT 深度对话</div>
+
+        <!-- 第一行：链接 + 载入示例 + 主按钮 -->
+        <div class="controls">
+          <input id="url" type="text" placeholder="粘贴 YouTube 视频链接…" autocomplete="off" />
+          <button id="load-sample" class="ghost">载入示例</button>
+          <button id="generate" class="primary">生成文章</button>
+        </div>
+
+        <!-- 第二行：自定义要求（整行，不被挤压） -->
+        <div class="requirement-row">
+          <input id="requirement" type="text" placeholder="自定义生成要求（可选）：如「投资人极简研报」「技术小白科普版」…" autocomplete="off" />
+        </div>
+
+        <!-- 第三行：模式预设胶囊 -->
+        <div class="presets">
+          <button class="pill active" data-preset="default">默认 · 深度访谈对话</button>
+          <button class="pill" data-preset="investor">投资人极简研报</button>
+          <button class="pill" data-preset="beginner">技术小白科普版</button>
+          <button class="pill" data-preset="summary">核心观点速读</button>
+          <span id="preset-hint" class="hint" hidden></span>
+        </div>
+      </div>
+    </header>
+
+    <!-- 状态区：文档元信息栏 + 实时指标 + 意图解析卡片 -->
+    <div class="statusbar" id="statusbar" hidden>
+      <div class="doc-meta">
+        <span id="status-title" class="status-title"></span>
+        <span class="badge" id="status-source"></span>
+        <span class="spacer"></span>
+        <button id="copy-markdown" class="copy-btn">复制 Markdown</button>
+      </div>
+      <div class="live-metrics" id="live-metrics" hidden>
+        <span id="metrics-text"></span>
+      </div>
+      <div class="strategy-card" id="strategy-card" hidden>
+        <span id="strategy-text"></span>
+      </div>
+    </div>
+
+    <div class="layout">
+      <nav class="toc" id="toc">
+        <div class="toc-title">目录</div>
+        <ul id="toc-list"></ul>
+      </nav>
+      <main class="article" id="article">
+        <div id="article-header"></div>
+        <div id="article-body"></div>
+        <div id="fallback" hidden>
+          <div class="fallback-title" id="fallback-title">无法自动生成</div>
+          <div class="fallback-msg" id="fallback-msg"></div>
+          <textarea id="fallback-text" rows="8" placeholder="粘贴任意字幕/文稿：支持 YouTube 网页复制的时间戳字幕、SRT 格式、或纯文本…"></textarea>
+          <div class="fallback-actions">
+            <button id="fallback-generate" class="primary">用粘贴文稿生成</button>
+          </div>
+        </div>
+        <div id="empty-state">
+          <p class="empty-title">把一段对话，变成一篇深度文章</p>
+          <p class="empty-sub">粘贴 YouTube 链接，系统自动提取字幕、流式生成中文深度文章，并为每个章节提供 5W1H 结构化总结。</p>
+        </div>
+      </main>
+    </div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

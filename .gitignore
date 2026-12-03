@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Local secrets (never commit)
+.dev.vars
+
+# Wrangler state
+.wrangler/
+dist/
+
+# OS
+.DS_Store
+
+# Logs
+*.log
+npm-debug.log*
